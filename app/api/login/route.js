@@ -1,7 +1,13 @@
+
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import connectDB from "@/lib/mongodb";
 import User from "@/models/User";
+import {
+  createSessionToken,
+  COOKIE_NAME,
+  SESSION_DURATION,
+} from "@/lib/auth";
 
 export async function POST(req) {
   try {
@@ -9,90 +15,137 @@ export async function POST(req) {
 
     const { email, password } = await req.json();
 
-    if (!email || !password) {
+    if (!email?.trim() || !password) {
       return NextResponse.json(
-        { success: false, message: "ইমেইল এবং পাসওয়ার্ড অবশ্যই দিতে হবে।" },
+        {
+          success: false,
+          message: "Email এবং Password দিতে হবে!",
+        },
         { status: 400 }
       );
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
 
-    const user = await User.findOne({ email: normalizedEmail }).select("+password");
+    const user = await User.findOne({
+      email: normalizedEmail,
+    }).select("+password");
 
     if (!user) {
       return NextResponse.json(
-        { success: false, message: "ইমেইল বা পাসওয়ার্ড ভুল হয়েছে!" },
+        {
+          success: false,
+          message: "Email অথবা Password সঠিক নয়!",
+        },
         { status: 401 }
       );
     }
 
-    const isPasswordValid = await bcrypt.compare(password, user.password);
+    const isPasswordCorrect = await bcrypt.compare(
+      password,
+      user.password
+    );
 
-    if (!isPasswordValid) {
+    if (!isPasswordCorrect) {
       return NextResponse.json(
-        { success: false, message: "ইমেইল বা পাসওয়ার্ড ভুল হয়েছে!" },
+        {
+          success: false,
+          message: "Email অথবা Password সঠিক নয়!",
+        },
         { status: 401 }
       );
     }
 
-    // চেক করা হচ্ছে লগইনকারী ব্যক্তিই আসল অ্যাডমিন কি না
-    const isAdmin = normalizedEmail === adminEmail || user.role === "admin";
+    const adminEmail = process.env.ADMIN_EMAIL
+      ?.trim()
+      .toLowerCase();
 
-    // অ্যাডমিন না হলে স্ট্যাটাস চেক করবে
-    if (!isAdmin) {
+    const isConfiguredAdmin =
+      Boolean(adminEmail) && normalizedEmail === adminEmail;
+
+    // নির্ধারিত Admin অ্যাকাউন্ট
+    if (isConfiguredAdmin) {
+      user.role = "admin";
+      user.status = "approved";
+      await user.save();
+    } else {
+      // অন্য কোনো Admin অ্যাকাউন্টকে অনুমতি দেওয়া হবে না
+      if (user.role === "admin") {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "এই Admin অ্যাকাউন্টের অনুমতি নেই!",
+          },
+          { status: 403 }
+        );
+      }
+
       if (user.status === "pending") {
         return NextResponse.json(
-          { success: false, message: "আপনার অ্যাকাউন্টটি এখনো অ্যাডমিন অনুমোদন করেননি।" },
+          {
+            success: false,
+            message: "আপনার অ্যাকাউন্টটি Admin অনুমোদনের অপেক্ষায় আছে!",
+          },
           { status: 403 }
         );
       }
 
       if (user.status === "rejected") {
         return NextResponse.json(
-          { success: false, message: "আপনার অ্যাকাউন্টটি বাতিল (Rejected) করা হয়েছে।" },
+          {
+            success: false,
+            message: "আপনার অ্যাকাউন্টটি অনুমোদিত হয়নি!",
+          },
           { status: 403 }
         );
       }
-    } else if (user.role !== "admin" || user.status !== "approved") {
-      // আপনার .env ইমেইল দিয়ে লগইন করলে অটোমেটিক ডেটাবেসে admin ও approved করে নেবে
-      user.role = "admin";
-      user.status = "approved";
-      await user.save();
+    }
+
+    if (user.status !== "approved") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "আপনার অ্যাকাউন্টটি অনুমোদিত নয়!",
+        },
+        { status: 403 }
+      );
     }
 
     const userData = {
       id: user._id.toString(),
       name: user.name,
       email: user.email,
-      role: isAdmin ? "admin" : user.role,
-      status: isAdmin ? "approved" : user.status,
+      role: user.role,
+      status: user.status,
     };
 
-    const response = NextResponse.json(
-      {
-        success: true,
-        message: "লগইন সফল হয়েছে!",
-        user: userData,
-      },
-      { status: 200 }
-    );
+    const token = createSessionToken(user._id);
 
-    // ব্রাউজারে নিরাপদ কুকি সেট করা (৭ দিনের জন্য)
-    response.cookies.set("salat_user", JSON.stringify(userData), {
+    const response = NextResponse.json({
+      success: true,
+      message: "Login successful!",
+      user: userData,
+    });
+
+    response.cookies.set({
+      name: COOKIE_NAME,
+      value: token,
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "strict",
-      maxAge: 60 * 60 * 24 * 7,
+      maxAge: SESSION_DURATION,
       path: "/",
     });
 
     return response;
   } catch (error) {
-    console.error("Login Error:", error);
+    console.error("Login API Error:", error);
+
     return NextResponse.json(
-      { success: false, message: "সার্ভারে সমস্যা হয়েছে!" },
+      {
+        success: false,
+        message: "Login করতে সমস্যা হয়েছে!",
+      },
       { status: 500 }
     );
   }

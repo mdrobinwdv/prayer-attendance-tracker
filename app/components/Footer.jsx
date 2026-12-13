@@ -1,5 +1,7 @@
 "use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   MoonStar,
   Sparkles,
@@ -18,7 +20,13 @@ const quickLinks = [
 ];
 
 export default function Footer() {
+  const pathname = usePathname();
   const currentYear = new Date().getFullYear();
+
+  // লগইন ও রেজিস্ট্রেশন পেজে ফুটার লুকানো
+  if (pathname === "/login" || pathname === "/register") {
+    return null;
+  }
 
   const scrollToTop = () => {
     window.scrollTo({
@@ -29,7 +37,6 @@ export default function Footer() {
 
   return (
     <footer className="relative overflow-hidden border-t border-emerald-800/20 bg-gradient-to-br from-[#022C22] via-[#064E3B] to-[#022C22] text-white">
-
       {/* Decorative Background */}
       <div className="pointer-events-none absolute -left-32 -top-32 h-80 w-80 rounded-full border-[35px] border-white/[0.025]" />
       <div className="pointer-events-none absolute -right-32 bottom-0 h-96 w-96 rounded-full bg-emerald-400/[0.06] blur-3xl" />
@@ -37,9 +44,7 @@ export default function Footer() {
       <div className="h-[3px] w-full bg-gradient-to-r from-transparent via-amber-400 to-transparent" />
 
       <div className="relative mx-auto max-w-7xl px-5 sm:px-8">
-
         <div className="grid grid-cols-1 gap-12 py-14 sm:grid-cols-2 lg:grid-cols-4 lg:gap-10 lg:py-16">
-
           {/* Brand */}
           <div className="lg:col-span-2">
             <Link href="/" className="group inline-flex items-center gap-3">
@@ -126,14 +131,11 @@ export default function Footer() {
 
         {/* Bottom Footer */}
         <div className="flex flex-col items-center justify-between gap-5 py-7 text-center sm:flex-row sm:text-left">
-
           <div>
             <p className="text-xs font-medium text-emerald-100/70">
               © {currentYear}{" "}
-              <span className="font-black text-white">
-                সালাত ট্র্যাকার
-              </span>
-              . সর্বস্বত্ব সংরক্ষিত।
+              <span className="font-black text-white">সালাত ট্র্যাকার</span>.
+              সর্বস্বত্ব সংরক্ষিত।
             </p>
 
             <p className="mt-2 flex flex-wrap items-center justify-center gap-1 text-[11px] text-emerald-200/50 sm:justify-start">
@@ -195,7 +197,7 @@ export default function Footer() {
         </div>
       </div>
 
-      <div className="h-1 w-full bg-gradient-to-r from-emerald-950 via-amber-400/70 to-emerald-950" />
+      <div className="h-1 w-full bg-gradient-to-r from-emerald-950 via-amber-400 to-emerald-950" />
     </footer>
   );
 }

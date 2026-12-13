@@ -175,7 +175,13 @@ export default function Navbar() {
   }, []);
 
   // Logout
-  const handleLogout = () => {
+  // Logout
+const handleLogout = async () => {
+  try {
+    await fetch("/api/logout", {
+      method: "POST",
+    });
+  } finally {
     localStorage.removeItem("prayerUser");
 
     setUser(null);
@@ -185,7 +191,8 @@ export default function Navbar() {
 
     router.push("/login");
     router.refresh();
-  };
+  }
+};
 
   // Hide navbar on auth pages
   if (pathname === "/login" || pathname === "/register") {

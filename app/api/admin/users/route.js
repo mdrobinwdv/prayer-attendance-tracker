@@ -1,132 +1,166 @@
+
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import connectDB from "@/lib/mongodb";
 import User from "@/models/User";
+import {
+  getAdminUser,
+  isValidObjectId,
+} from "@/lib/auth";
 
-// কুকি থেকে অ্যাডমিন যাচাই করার হেল্পার ফাংশন
-async function verifyAdmin() {
-  const cookieStore = await cookies();
-  const sessionCookie = cookieStore.get("salat_user");
-
-  if (!sessionCookie) return false;
-
-  try {
-    const user = JSON.parse(sessionCookie.value);
-    const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-    return user.role === "admin" && user.email?.toLowerCase() === adminEmail;
-  } catch {
-    return false;
-  }
-}
-
-// ১. সব ইউজারের তালিকা আনা (GET)
 export async function GET() {
   try {
-    const isAdmin = await verifyAdmin();
-    if (!isAdmin) {
+    await connectDB();
+
+    const admin = await getAdminUser();
+
+    if (!admin) {
       return NextResponse.json(
-        { success: false, message: "অনুমতি নেই (Unauthorized)!" },
+        { success: false, message: "Admin permission required!" },
         { status: 403 }
       );
     }
 
-    await connectDB();
-    // পাসওয়ার্ড বাদে সব ইউজার নতুন থেকে পুরনো ক্রমে আনা হচ্ছে
-    const users = await User.find({}).select("-password").sort({ createdAt: -1 });
+    const users = await User.find({})
+      .select("-password")
+      .sort({ createdAt: -1 })
+      .lean();
 
-    return NextResponse.json({ success: true, users }, { status: 200 });
+    return NextResponse.json({
+      success: true,
+      users,
+    });
   } catch (error) {
-    console.error("Admin Fetch Users Error:", error);
+    console.error("Admin Users GET Error:", error);
+
     return NextResponse.json(
-      { success: false, message: "ইউজারদের তথ্য আনতে সমস্যা হয়েছে।" },
+      { success: false, message: "সদস্যদের তথ্য পাওয়া যায়নি!" },
       { status: 500 }
     );
   }
 }
 
-// ২. ইউজার Approve বা Reject করা (PATCH)
 export async function PATCH(req) {
   try {
-    const isAdmin = await verifyAdmin();
-    if (!isAdmin) {
+    await connectDB();
+
+    const admin = await getAdminUser();
+
+    if (!admin) {
       return NextResponse.json(
-        { success: false, message: "অনুমতি নেই!" },
+        { success: false, message: "Admin permission required!" },
         { status: 403 }
       );
     }
 
-    await connectDB();
     const { userId, status } = await req.json();
 
-    if (!userId || !["approved", "rejected", "pending"].includes(status)) {
+    if (!isValidObjectId(userId)) {
       return NextResponse.json(
-        { success: false, message: "সঠিক তথ্য দেওয়া হয়নি।" },
+        { success: false, message: "User ID সঠিক নয়!" },
         { status: 400 }
       );
     }
 
-    const updatedUser = await User.findByIdAndUpdate(
-      userId,
-      { status },
-      { new: true }
-    ).select("-password");
-
-    if (!updatedUser) {
+    if (!["approved", "rejected", "pending"].includes(status)) {
       return NextResponse.json(
-        { success: false, message: "ইউজার খুঁজে পাওয়া যায়নি।" },
+        { success: false, message: "Status সঠিক নয়!" },
+        { status: 400 }
+      );
+    }
+
+    const targetUser = await User.findById(userId);
+
+    if (!targetUser) {
+      return NextResponse.json(
+        { success: false, message: "সদস্য পাওয়া যায়নি!" },
         { status: 404 }
       );
     }
 
-    return NextResponse.json(
-      {
-        success: true,
-        message: `ইউজারের স্ট্যাটাস '${status}' করা হয়েছে।`,
-        user: updatedUser,
-      },
-      { status: 200 }
-    );
+    if (targetUser.role === "admin") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Admin অ্যাকাউন্টের Status পরিবর্তন করা যাবে না!",
+        },
+        { status: 403 }
+      );
+    }
+
+    targetUser.status = status;
+    await targetUser.save();
+
+    const updatedUser = targetUser.toObject();
+    delete updatedUser.password;
+
+    return NextResponse.json({
+      success: true,
+      message: "সদস্যের Status আপডেট হয়েছে!",
+      user: updatedUser,
+    });
   } catch (error) {
-    console.error("Admin Update Status Error:", error);
+    console.error("Admin Users PATCH Error:", error);
+
     return NextResponse.json(
-      { success: false, message: "স্ট্যাটাস আপডেট করতে সমস্যা হয়েছে।" },
+      { success: false, message: "Status আপডেট করা যায়নি!" },
       { status: 500 }
     );
   }
 }
 
-// ৩. ইউজার ডিলিট করা (DELETE)
 export async function DELETE(req) {
   try {
-    const isAdmin = await verifyAdmin();
-    if (!isAdmin) {
+    await connectDB();
+
+    const admin = await getAdminUser();
+
+    if (!admin) {
       return NextResponse.json(
-        { success: false, message: "অনুমতি নেই!" },
+        { success: false, message: "Admin permission required!" },
         { status: 403 }
       );
     }
 
-    await connectDB();
     const { searchParams } = new URL(req.url);
-    const userId = searchParams.get("id");
+    const id = searchParams.get("id");
 
-    if (!userId) {
+    if (!isValidObjectId(id)) {
       return NextResponse.json(
-        { success: false, message: "ইউজার আইডি পাওয়া যায়নি।" },
+        { success: false, message: "User ID সঠিক নয়!" },
         { status: 400 }
       );
     }
 
-    await User.findByIdAndDelete(userId);
+    const targetUser = await User.findById(id);
+
+    if (!targetUser) {
+      return NextResponse.json(
+        { success: false, message: "সদস্য পাওয়া যায়নি!" },
+        { status: 404 }
+      );
+    }
+
+    if (targetUser.role === "admin") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Admin অ্যাকাউন্ট Delete করা যাবে না!",
+        },
+        { status: 403 }
+      );
+    }
+
+    await User.deleteOne({ _id: targetUser._id });
+
+    return NextResponse.json({
+      success: true,
+      message: "সদস্য Delete করা হয়েছে!",
+    });
+  } catch (error) {
+    console.error("Admin Users DELETE Error:", error);
 
     return NextResponse.json(
-      { success: true, message: "ইউজার সফলভাবে ডিলিট করা হয়েছে।" },
-      { status: 200 }
-    );
-  } catch (error) {
-    console.error("Admin Delete User Error:", error);
-    return NextResponse.json(
-      { success: false, message: "ইউজার ডিলিট করতে সমস্যা হয়েছে।" },
+      { success: false, message: "সদস্য Delete করা যায়নি!" },
       { status: 500 }
     );
   }
